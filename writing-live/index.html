@@ -15,9 +15,17 @@ main{max-width:1280px}
 #stage.chat-stage .fly{font-size:clamp(24px,3vw,44px)}
 #export{margin-bottom:8px}
 @media(max-width:600px){main{padding:14px}h1{font-size:24px}.live-logo{width:32px;height:32px}}
+.cloud-words{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:.4em .65em;min-height:clamp(240px,50vh,600px);padding:clamp(16px,4vw,48px);background:white;border:2px solid #b5bcc8;border-radius:16px}
+.cloud-word{line-height:1.2;font-weight:800;overflow-wrap:anywhere;max-width:100%}
 </style><main><h1><img class="live-logo" src="/writing-live/sunny-logo.png" alt="">佳釧老師｜課堂互動</h1><button id="create">開一場新課</button>
 <section id="host" hidden><details open><summary>學員加入</summary><img id="qr" alt="學員加入 QR Code"><a id="join"></a></details>
-<h2>開始一輪互動</h2><nav id="modes" aria-label="互動模式"></nav><button id="export" type="button">下載互動文字</button><p>留言不必填姓名。課堂結束後請下載紀錄，房間約保留 24 小時。</p></section>
+<h2>開始一輪互動</h2><nav id="modes" aria-label="互動模式"></nav><button id="cloud-toggle" type="button" aria-pressed="false" aria-controls="word-cloud">彈幕轉文字雲</button> <button id="export" type="button">下載互動文字</button><p>留言不必填姓名。課堂結束後請下載紀錄，房間約保留 24 小時。</p></section>
+<section id="word-cloud" hidden aria-labelledby="cloud-title">
+ <h2 id="cloud-title">彈幕留言文字雲</h2>
+ <p>字越大，表示在本堂課的彈幕留言中出現越多次。</p>
+ <div id="cloud-words" class="cloud-words" role="list" aria-label="詞語和出現次數"></div>
+ <p id="cloud-empty" hidden>目前沒有可統計的文字留言。</p>
+</section>
 <section id="room" hidden><h2 id="title"></h2><div id="stage"><div id="results"></div><div id="flight"></div></div><form id="entry" class="row" hidden><input id="message" aria-label="彈幕留言" placeholder="寫下一句話" maxlength="120" required><button>送出留言</button></form><div id="choices" class="row"></div></section>
 <form id="customMood" class="row" hidden><label for="moodText">其他心情</label><input id="moodText" placeholder="用自己的話說說看" maxlength="120" required><button>送出心情</button></form>
 <div id="reactions" class="row" role="group" aria-label="點表情送出彈幕" hidden></div>
@@ -55,7 +63,7 @@ async function send(value, clearDraft=false, action='reply'){
 function render(s){
  const changed=state?.round!==s.round;
  if(changed){seen.clear();el('flight').replaceChildren();el('message').value='';el('status').textContent=''}
- state=s;el('room').hidden=false;el('title').textContent=names[s.mode];el('choices').replaceChildren();
+ state=s;el('room').hidden=!el('word-cloud').hidden;el('title').textContent=names[s.mode];el('choices').replaceChildren();
  el('entry').hidden=!!owner()||s.mode!=='chat';el('results').replaceChildren();
  el('reactions').hidden=el('entry').hidden;
  if(changed)el('moodText').value='';
@@ -93,6 +101,62 @@ for(const [emoji,label] of [['👍','讚'],['👏','鼓掌'],['❤️','喜歡']
 el('entry').onsubmit=e=>{e.preventDefault();if(el('message').value.trim())send(el('message').value.trim(),true)};
 el('customMood').onsubmit=e=>{e.preventDefault();const value=el('moodText').value.trim();if(value)send(value,false,'customMood')};
 el('create').onclick=async()=>{el('create').disabled=true;try{const r=await api({action:'create'});sessionStorage.setItem('host:'+r.id,r.owner);url.searchParams.set('room',r.id);location.assign(url)}catch(e){el('create').disabled=false;el('status').textContent=e.message}};
+const commonWords=new Set(['的','了','是','在','也','都','和','就','與','有','我','你','他','她','它','我們','你們','他們','這個','那個','一個','可以','the','a','an','and','is','to']);
+const wordSegmenter=typeof Intl.Segmenter==='function'
+ ? new Intl.Segmenter('zh-Hant',{granularity:'word'}) : null;
+
+function countChatWords(entries){
+ const counts=new Map();
+ for(const entry of entries){
+  if(entry.mode!=='chat')continue;
+  const normal=entry.text.normalize('NFKC').toLocaleLowerCase('zh-Hant');
+  const words=wordSegmenter
+   ? Array.from(wordSegmenter.segment(normal)).filter(part=>part.isWordLike).map(part=>part.segment)
+   : normal.match(/[\p{L}\p{N}]+/gu)||[];
+  for(const word of words){
+   if(commonWords.has(word)||!/[\p{L}]/u.test(word))continue;
+   counts.set(word,(counts.get(word)||0)+1);
+  }
+ }
+ return [...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'zh-Hant')).slice(0,40);
+}
+
+function showCloud(open){
+ el('word-cloud').hidden=!open;
+ el('room').hidden=open || !state;
+ el('cloud-toggle').setAttribute('aria-pressed',String(open));
+ el('cloud-toggle').textContent=open?'切回互動畫面':'彈幕轉文字雲';
+}
+
+el('cloud-toggle').onclick=async()=>{
+ if(!el('word-cloud').hidden){showCloud(false);return}
+ const control=el('cloud-toggle');
+ control.disabled=true;
+ try{
+  const {entries}=await api({action:'export',owner:owner()});
+  const words=countChatWords(entries);
+  const max=words[0]?.[1]||1;
+  const list=el('cloud-words');
+  list.replaceChildren();
+  for(const [index,[word,count]] of words.entries()){
+   const item=document.createElement('span');
+   item.className='cloud-word';
+   item.setAttribute('role','listitem');
+   item.setAttribute('aria-label',word+'，'+count+' 次');
+   item.title=count+' 次';
+   item.textContent=word;
+   const weight=max===1?0:Math.log(count)/Math.log(max);
+   item.style.fontSize=`clamp(${18+weight*10}px, ${4+weight*7}vw, ${24+weight*64}px)`;
+   item.style.color=inks[index%inks.length];
+   list.append(item);
+  }
+  list.hidden=words.length===0;
+  el('cloud-empty').hidden=words.length>0;
+  showCloud(true);
+ }catch(e){el('status').textContent=e.message}
+ finally{control.disabled=false}
+};
+
 el('export').onclick=async()=>{
  const control=el('export');
  control.disabled=true;
