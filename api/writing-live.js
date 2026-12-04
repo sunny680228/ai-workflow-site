@@ -31,7 +31,7 @@ if mode=='chat' then
   table.insert(messages,{id=ARGV[5],text=ARGV[3]})
   redis.call('RPUSH',KEYS[2],cjson.encode({mode=mode,round=tonumber(ARGV[2]),text=ARGV[3],time=ARGV[6]}))
   redis.call('EXPIRE',KEYS[2],ARGV[7])
-  if #messages>30 then table.remove(messages,1) end
+  if #messages>120 then table.remove(messages,1) end
   redis.call('HSET',k,'messages',cjson.encode(messages))
 else
   local n=tonumber(ARGV[3])
